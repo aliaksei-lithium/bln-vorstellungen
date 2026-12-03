@@ -61,4 +61,44 @@ describe('squarespace adapter (8MM)', () => {
     // 18:00 UTC is 19:00 or 20:00 in Berlin, whole minutes.
     expect(ev!.occurrences[0]!.start).toMatch(/T(19|20):00$/);
   });
+
+  it('walks the months of a calendar-view page', async () => {
+    const month = (items: unknown[], next: string | null) =>
+      JSON.stringify({ calendarView: true, items, pagination: next ? { nextPageUrl: next } : null });
+    const pages: Record<string, string> = {
+      'https://www.8mmbar.de/program?format=json': month(
+        [
+          { id: 'past', title: 'Earlier', startDate: at(-3, 18) },
+          { id: 'now', title: 'This month', startDate: at(1, 18), fullUrl: '/program/now' },
+        ],
+        '?month=january-2027&view=calendar',
+      ),
+      'https://www.8mmbar.de/program?month=january-2027&view=calendar&format=json': month(
+        [{ id: 'next', title: 'Next month', startDate: at(35, 18) }],
+        '?month=february-2027&view=calendar',
+      ),
+      'https://www.8mmbar.de/program?month=february-2027&view=calendar&format=json': month(
+        [
+          { id: 'later', title: 'Month after', startDate: at(65, 18) },
+          { id: 'now', title: 'This month', startDate: at(1, 18) },
+        ],
+        '?month=march-2027&view=calendar',
+      ),
+    };
+    const urls: string[] = [];
+    const c: SourceContext = {
+      today,
+      fetch: (async (u: string) => {
+        urls.push(String(u));
+        const body = pages[String(u)];
+        return body ? new Response(body) : new Response('{}', { status: 404 });
+      }) as unknown as typeof fetch,
+      toMarkdown: async (h) => h,
+      log: () => {},
+    };
+    const r = await squarespaceAdapter.fetch(c, { ...config, months: 3 }, '{"etag":"W/\\"x\\""}');
+    expect(urls).toEqual(Object.keys(pages));
+    expect(r.items.map((i) => i.externalId)).toEqual(['now', 'next', 'later']);
+    expect(r.cursor).toBeNull();
+  });
 });
